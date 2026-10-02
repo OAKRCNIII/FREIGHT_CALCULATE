@@ -776,7 +776,8 @@ function getDestPort() {
 /* โรงงานที่ไม่รวมกลุ่มเด็ดขาด แม้ราคาเท่ากัน */
 var noGroupFactories = [
   'ทีเอสโอ (ตรัง)','สวนจันทร์ (ตรัง)','ศรีเจริญทรัพย์','บิ๊กเกอร์วู้ด','นาเมืองเพชร',
-  'วิน วิน','กันตัง พาราวู้ด','กนกทอง (เทพา)','กัมพล พาราวู้ด(สะบ้าย้อย)','เอเซียแปซิฟิค'
+  'วิน วิน','กันตัง พาราวู้ด','กนกทอง (เทพา)','กัมพล พาราวู้ด(สะบ้าย้อย)','เอเซียแปซิฟิค',
+  'ส.จันดีฉวาง','ไทยนคร'
 ];
 
 var factoryNames = [
@@ -1399,16 +1400,24 @@ function doPrint() {
 /* ======================================================
    REPORT MODAL
 ====================================================== */
-function loadRptNewPrices() {
+/* ชุดราคาที่เลือกเป็น "ราคาใหม่" (null = กรอกเอง) */
+function _getRptNewPS() {
   var id = document.getElementById('rpt-new-ps').value;
-  if (id === '__manual__') return; /* กรอกเอง — ไม่ทำอะไร */
-  var ps = priceSets.find(function(p){ return p.id === id; });
-  if (!ps) return;
+  if (id === '__manual__') return null;
+  return priceSets.find(function(p){ return p.id === id; }) || null;
+}
+
+function loadRptNewPrices() {
+  /* re-render ก่อน เพราะการจับกลุ่มต้องดูราคาใหม่ด้วย
+     (เช่น ส.จันดีฉวาง/ไทยนคร เก่าเท่ากัน 9,400 แต่ใหม่ 9,400 vs 9,700 → ต้องแยกแถว) */
+  loadRptOldPrices();
+  var ps = _getRptNewPS();
+  if (!ps) return; /* กรอกเอง — ไม่เติมอะไร */
   document.getElementById('rpt-body').querySelectorAll('tr').forEach(function(tr) {
     var names = (tr.dataset.factories || '').split(',').filter(Boolean);
     var inp = tr.querySelector('.rpt-new-inp');
     if (!inp || !names.length) return;
-    /* ใช้ราคาของโรงงานแรกในกลุ่ม (ทุกคนในกลุ่มราคาเท่ากัน) */
+    /* ตอนนี้ทุกโรงงานในแถวราคาใหม่เท่ากันแน่นอน (จับกลุ่มด้วยคู่ เก่า+ใหม่) */
     var price = ps.prices[names[0]] || 0;
     inp.value = price > 0 ? price.toString() : '';
   });
@@ -1472,19 +1481,19 @@ function loadRptOldPrices() {
 
   tbody.innerHTML = '';
 
-  /* group factories that share the same non-zero old price */
-  var priceGroups = {}; /* oldPrice → [names] in order */
-  var groupOrder  = []; /* track insertion order */
-  var soloNames   = []; /* factories with oldPrice=0 */
+  /* จับกลุ่มด้วยคู่ (ราคาเก่า + ราคาใหม่) — ถ้าชุดใหม่แยกราคากันแล้ว แถวต้องแตกออก */
+  var newPS = _getRptNewPS();
+  function _grpKey(name, op) {
+    return op + '|' + (newPS ? (newPS.prices[name] || 0) : '');
+  }
 
+  var priceGroups = {}; /* key → [names] ตามลำดับใน factoryNames */
   factoryNames.forEach(function(name) {
     var op = refPS.prices[name] || 0;
-    if (op === 0 || noGroupFactories.indexOf(name) !== -1) {
-      soloNames.push(name);
-    } else {
-      if (!priceGroups[op]) { priceGroups[op] = []; groupOrder.push(op); }
-      priceGroups[op].push(name);
-    }
+    if (op === 0 || noGroupFactories.indexOf(name) !== -1) return; /* แถวเดี่ยว */
+    var k = _grpKey(name, op);
+    if (!priceGroups[k]) priceGroups[k] = [];
+    priceGroups[k].push(name);
   });
 
   /* render: walk factoryNames to preserve order; skip already-rendered */
@@ -1497,7 +1506,7 @@ function loadRptOldPrices() {
       rendered[name] = true;
       _appendRptRow(tbody, [name], op, existing);
     } else {
-      var grp = priceGroups[op];
+      var grp = priceGroups[_grpKey(name, op)];
       if (rendered[grp[0]]) return;
       grp.forEach(function(n){ rendered[n] = true; });
       _appendRptRow(tbody, grp, op, existing);
