@@ -229,6 +229,13 @@ select.row-fi{cursor:pointer;appearance:none}
 .rpt-old-zero{color:var(--text3)!important}
 .rpt-new-inp{width:100px;padding:4px 8px;font-size:12px;font-family:var(--mono);border:1px solid var(--border);border-radius:6px;background:#fff;color:var(--text);outline:none;text-align:right}
 .rpt-new-inp:focus{border-color:var(--accent)}
+/* ปุ่มซ่อนแถวจากรายงาน */
+.rpt-edit-tbl td.rpt-hide-cell{text-align:center;padding:4px}
+.rpt-hide-btn{width:30px;height:28px;border:1px solid var(--border2);border-radius:6px;background:#fff;cursor:pointer;font-size:14px;line-height:1;padding:0;transition:all .15s}
+.rpt-hide-btn:hover{background:var(--s2);border-color:var(--accent)}
+.rpt-edit-tbl tr.rpt-row-hidden td{opacity:.45;background:#f8fafc}
+.rpt-edit-tbl tr.rpt-row-hidden td:first-child{text-decoration:line-through}
+.rpt-edit-tbl tr.rpt-row-hidden .rpt-hide-btn{opacity:1;border-color:var(--red);background:#fef2f2}
 
 /* REPORT PRINT PAGE */
 #report-print{display:none}
@@ -617,7 +624,13 @@ select.row-fi{cursor:pointer;appearance:none}
         <div class="m-fl">หมายเหตุ</div>
         <input class="m-fi" id="rpt-note" type="text" placeholder="เช่น เริ่มใช้ราคาใหม่ตั้งแต่ตู้เข้าโรงงาน">
       </div>
-      <div class="m-fl" style="margin-bottom:8px">ราคาใหม่ (เว้นว่างถ้าไม่เปลี่ยน / ใส่ - ถ้าไม่มีบริการ)</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;flex-wrap:wrap">
+        <div class="m-fl" style="margin-bottom:0">ราคาใหม่ (เว้นว่างถ้าไม่เปลี่ยน / ใส่ - ถ้าไม่มีบริการ)</div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span id="rpt-hidden-count" style="font-size:11px;color:var(--text3)"></span>
+          <button type="button" class="ps-btn ps-btn-new" style="padding:4px 10px;font-size:10px" onclick="rptShowAll()">👁 แสดงทั้งหมด</button>
+        </div>
+      </div>
       <div class="rpt-tbl-wrap">
         <table class="rpt-edit-tbl">
           <thead>
@@ -625,6 +638,7 @@ select.row-fi{cursor:pointer;appearance:none}
               <th>โรงงาน</th>
               <th>ราคาเก่า</th>
               <th style="width:120px">ราคาใหม่</th>
+              <th style="width:44px;text-align:center">ซ่อน</th>
             </tr>
           </thead>
           <tbody id="rpt-body"></tbody>
@@ -1484,6 +1498,62 @@ function loadRptOldPrices() {
       _appendRptRow(tbody, grp, op, existing);
     }
   });
+
+  _updateRptHiddenCount();
+}
+
+/* ───── ซ่อนโรงงานจากรายงาน (จำไว้ใน localStorage) ───── */
+var rptHidden = {};
+try {
+  var _rh = localStorage.getItem('fc_rpt_hidden');
+  if (_rh) JSON.parse(_rh).forEach(function(n){ rptHidden[n] = true; });
+} catch(e) {}
+
+function _saveRptHidden() {
+  try {
+    localStorage.setItem('fc_rpt_hidden', JSON.stringify(Object.keys(rptHidden)));
+  } catch(e) {}
+}
+
+function isRptHidden(names) {
+  return names.every(function(n){ return rptHidden[n]; });
+}
+
+function toggleRptHide(btn) {
+  var tr    = btn.closest('tr');
+  var names = (tr.dataset.factories || '').split(',').filter(Boolean);
+  var hide  = !isRptHidden(names);
+  names.forEach(function(n){
+    if (hide) rptHidden[n] = true; else delete rptHidden[n];
+  });
+  _saveRptHidden();
+  _applyRptHideStyle(tr, hide);
+  _updateRptHiddenCount();
+}
+
+function _applyRptHideStyle(tr, hide) {
+  var btn = tr.querySelector('.rpt-hide-btn');
+  tr.classList.toggle('rpt-row-hidden', hide);
+  if (btn) {
+    btn.textContent = hide ? '🚫' : '👁';
+    btn.title = hide ? 'ซ่อนอยู่ — กดเพื่อแสดง' : 'กดเพื่อซ่อนจากรายงาน';
+  }
+  var inp = tr.querySelector('.rpt-new-inp');
+  if (inp) inp.disabled = hide;
+}
+
+function _updateRptHiddenCount() {
+  var el = document.getElementById('rpt-hidden-count');
+  if (!el) return;
+  var n = document.querySelectorAll('#rpt-body tr.rpt-row-hidden').length;
+  el.textContent = n ? ('ซ่อนอยู่ ' + n + ' รายการ') : '';
+}
+
+function rptShowAll() {
+  rptHidden = {};
+  _saveRptHidden();
+  document.querySelectorAll('#rpt-body tr').forEach(function(tr){ _applyRptHideStyle(tr, false); });
+  _updateRptHiddenCount();
 }
 
 function _appendRptRow(tbody, names, oldPrice, existing) {
@@ -1505,9 +1575,18 @@ function _appendRptRow(tbody, names, oldPrice, existing) {
   td2.textContent = oldPrice ? oldPrice.toLocaleString() : '—';
   var td3 = document.createElement('td');
   td3.appendChild(inp);
+  var td4 = document.createElement('td');
+  td4.className = 'rpt-hide-cell';
+  var hideBtn = document.createElement('button');
+  hideBtn.type = 'button';
+  hideBtn.className = 'rpt-hide-btn';
+  hideBtn.onclick = function(){ toggleRptHide(hideBtn); };
+  td4.appendChild(hideBtn);
 
-  tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3);
+  tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tr.appendChild(td4);
   tbody.appendChild(tr);
+
+  _applyRptHideStyle(tr, isRptHidden(names));
 }
 
 function closeRptModal() {
@@ -1522,6 +1601,7 @@ function getRptData() {
   var rows    = [];
 
   document.getElementById('rpt-body').querySelectorAll('tr').forEach(function(tr) {
+    if (tr.classList.contains('rpt-row-hidden')) return;  /* ซ่อนจากรายงาน */
     var names  = (tr.dataset.factories || tr.dataset.factory || '').split(',').filter(Boolean);
     var rawNew = tr.querySelector('.rpt-new-inp').value.trim();
     var newPrice = null;
