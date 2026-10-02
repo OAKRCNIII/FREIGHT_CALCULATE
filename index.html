@@ -233,9 +233,14 @@ select.row-fi{cursor:pointer;appearance:none}
 .rpt-edit-tbl td.rpt-hide-cell{text-align:center;padding:4px}
 .rpt-hide-btn{width:30px;height:28px;border:1px solid var(--border2);border-radius:6px;background:#fff;cursor:pointer;font-size:14px;line-height:1;padding:0;transition:all .15s}
 .rpt-hide-btn:hover{background:var(--s2);border-color:var(--accent)}
-.rpt-edit-tbl tr.rpt-row-hidden td{opacity:.45;background:#f8fafc}
-.rpt-edit-tbl tr.rpt-row-hidden td:first-child{text-decoration:line-through}
+.rpt-edit-tbl tr.rpt-row-hidden td{background:#f8fafc}
+.rpt-edit-tbl tr.rpt-row-hidden td:nth-child(2),
+.rpt-edit-tbl tr.rpt-row-hidden td:nth-child(3){opacity:.45}
 .rpt-edit-tbl tr.rpt-row-hidden .rpt-hide-btn{opacity:1;border-color:var(--red);background:#fef2f2}
+/* ชื่อโรงงานกดได้ทีละตัว (สำหรับแถวที่จับกลุ่ม) */
+.rpt-fac-name{cursor:pointer;border-bottom:1px dashed transparent;transition:all .12s}
+.rpt-fac-name:hover{color:var(--accent);border-bottom-color:var(--accent)}
+.rpt-fac-name.fac-hidden{text-decoration:line-through;opacity:.4}
 
 /* REPORT PRINT PAGE */
 #report-print{display:none}
@@ -1519,40 +1524,60 @@ function isRptHidden(names) {
   return names.every(function(n){ return rptHidden[n]; });
 }
 
+/* ปุ่มขวาสุด — ซ่อน/แสดง ทั้งแถว */
 function toggleRptHide(btn) {
   var tr    = btn.closest('tr');
   var names = (tr.dataset.factories || '').split(',').filter(Boolean);
-  var hide  = !isRptHidden(names);
+  var hide  = !isRptHidden(names);   /* ถ้ายังมีตัวที่โชว์อยู่ → ซ่อนให้หมด */
   names.forEach(function(n){
     if (hide) rptHidden[n] = true; else delete rptHidden[n];
   });
   _saveRptHidden();
-  _applyRptHideStyle(tr, hide);
+  _applyRptHideStyle(tr);
   _updateRptHiddenCount();
 }
 
-function _applyRptHideStyle(tr, hide) {
+/* กดที่ชื่อโรงงาน — ซ่อน/แสดง เฉพาะโรงงานนั้น (ใช้กับแถวที่จับกลุ่มกัน) */
+function toggleRptHideName(span, ev) {
+  if (ev) ev.stopPropagation();
+  var name = span.dataset.name;
+  if (rptHidden[name]) delete rptHidden[name]; else rptHidden[name] = true;
+  _saveRptHidden();
+  _applyRptHideStyle(span.closest('tr'));
+  _updateRptHiddenCount();
+}
+
+function _applyRptHideStyle(tr) {
+  var names = (tr.dataset.factories || '').split(',').filter(Boolean);
+  var allHidden = names.length > 0 && names.every(function(n){ return rptHidden[n]; });
+
+  tr.classList.toggle('rpt-row-hidden', allHidden);
+  tr.querySelectorAll('.rpt-fac-name').forEach(function(sp){
+    sp.classList.toggle('fac-hidden', !!rptHidden[sp.dataset.name]);
+  });
+
   var btn = tr.querySelector('.rpt-hide-btn');
-  tr.classList.toggle('rpt-row-hidden', hide);
   if (btn) {
-    btn.textContent = hide ? '🚫' : '👁';
-    btn.title = hide ? 'ซ่อนอยู่ — กดเพื่อแสดง' : 'กดเพื่อซ่อนจากรายงาน';
+    btn.textContent = allHidden ? '🚫' : '👁';
+    btn.title = allHidden ? 'ซ่อนอยู่ — กดเพื่อแสดงทั้งแถว'
+              : (names.length > 1 ? 'กดเพื่อซ่อนทั้งแถว (กดที่ชื่อ = ซ่อนทีละโรงงาน)'
+                                  : 'กดเพื่อซ่อนจากรายงาน');
   }
   var inp = tr.querySelector('.rpt-new-inp');
-  if (inp) inp.disabled = hide;
+  if (inp) inp.disabled = allHidden;
 }
 
 function _updateRptHiddenCount() {
   var el = document.getElementById('rpt-hidden-count');
   if (!el) return;
-  var n = document.querySelectorAll('#rpt-body tr.rpt-row-hidden').length;
-  el.textContent = n ? ('ซ่อนอยู่ ' + n + ' รายการ') : '';
+  var n = document.querySelectorAll('#rpt-body .rpt-fac-name.fac-hidden').length;
+  el.textContent = n ? ('ซ่อนอยู่ ' + n + ' โรงงาน') : '';
 }
 
 function rptShowAll() {
   rptHidden = {};
   _saveRptHidden();
-  document.querySelectorAll('#rpt-body tr').forEach(function(tr){ _applyRptHideStyle(tr, false); });
+  document.querySelectorAll('#rpt-body tr').forEach(function(tr){ _applyRptHideStyle(tr); });
   _updateRptHiddenCount();
 }
 
@@ -1569,7 +1594,16 @@ function _appendRptRow(tbody, names, oldPrice, existing) {
   if (ev !== undefined) inp.value = ev;
 
   var td1 = document.createElement('td');
-  td1.textContent = names.join(' / ');
+  names.forEach(function(n, i){
+    if (i) td1.appendChild(document.createTextNode(' / '));
+    var sp = document.createElement('span');
+    sp.className = 'rpt-fac-name';
+    sp.dataset.name = n;
+    sp.textContent = n;
+    sp.title = 'กดเพื่อซ่อน/แสดงเฉพาะ ' + n;
+    sp.onclick = function(ev){ toggleRptHideName(sp, ev); };
+    td1.appendChild(sp);
+  });
   var td2 = document.createElement('td');
   td2.className = oldPrice === 0 ? 'rpt-old-zero' : '';
   td2.textContent = oldPrice ? oldPrice.toLocaleString() : '—';
@@ -1586,7 +1620,7 @@ function _appendRptRow(tbody, names, oldPrice, existing) {
   tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tr.appendChild(td4);
   tbody.appendChild(tr);
 
-  _applyRptHideStyle(tr, isRptHidden(names));
+  _applyRptHideStyle(tr);
 }
 
 function closeRptModal() {
@@ -1601,8 +1635,11 @@ function getRptData() {
   var rows    = [];
 
   document.getElementById('rpt-body').querySelectorAll('tr').forEach(function(tr) {
-    if (tr.classList.contains('rpt-row-hidden')) return;  /* ซ่อนจากรายงาน */
-    var names  = (tr.dataset.factories || tr.dataset.factory || '').split(',').filter(Boolean);
+    /* ตัดโรงงานที่ถูกซ่อนออก (ทีละตัว) — ถ้าซ่อนหมดทั้งแถวก็ข้ามไปเลย */
+    var names  = (tr.dataset.factories || tr.dataset.factory || '').split(',')
+                   .filter(Boolean)
+                   .filter(function(n){ return !rptHidden[n]; });
+    if (!names.length) return;
     var rawNew = tr.querySelector('.rpt-new-inp').value.trim();
     var newPrice = null;
     if (rawNew === '-' || rawNew === '–') {
@@ -1667,7 +1704,8 @@ function printRpt() {
     var lblTxt   = '';
     var valTxt   = '-';
     if (newPrice !== null && newPrice > 0) {
-      lblTxt = 'แก้ไขเป็น';
+      /* ราคาใหม่เท่าราคาเก่า → "คงเดิม" ไม่ใช่ "แก้ไขเป็น" */
+      lblTxt = (newPrice === oldPrice) ? 'คงเดิม' : 'แก้ไขเป็น';
       valTxt = newPrice.toLocaleString();
     }
     rowsHtml +=
