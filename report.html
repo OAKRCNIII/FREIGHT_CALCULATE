@@ -65,7 +65,10 @@ html,body{font-family:'IBM Plex Sans Thai',sans-serif;color:#111827;background:#
 <div class="wrap"><div class="print-page" id="report"></div></div>
 
 <script>
-/* FIXED_COST อ่านจาก URL ?fixed= (20600 หรือ 20976) — default 20600 */
+/* ค่าดำเนินการคงที่ — ต้องตรงกับ index.html */
+const FIXED_STD  = 21364;  /* มาตรฐาน */
+const FIXED_RAIL = 20976;  /* รถไฟ */
+/* FIXED_COST อ่านจาก URL ?fixed= — default มาตรฐาน */
 
 function fmt(n){ return Math.round(n).toLocaleString('en-US'); }
 function escapeHtml(s){
@@ -91,10 +94,10 @@ function thaiDate(d){
     container: sp.get('container') || '',
   };
 
-  /* fixed cost: 20600 มาตรฐาน / 20976 รถไฟ (+6%) */
-  const rawFixed = parseFloat(sp.get('fixed')||'20600');
-  const FIXED_COST = (rawFixed === 20976 || rawFixed === 20600) ? rawFixed : 20600;
-  const isRail = FIXED_COST === 20976;
+  /* fixed cost: มาตรฐาน / รถไฟ */
+  const rawFixed = parseFloat(sp.get('fixed') || String(FIXED_STD));
+  const FIXED_COST = (rawFixed === FIXED_RAIL || rawFixed === FIXED_STD) ? rawFixed : FIXED_STD;
+  const isRail = FIXED_COST === FIXED_RAIL;
   const fixedLabel = isRail ? 'ค่าดำเนินการ (รถไฟ)' : 'ค่าดำเนินการ';
 
   document.title = p.factory + ' — รายงานคำนวณ';

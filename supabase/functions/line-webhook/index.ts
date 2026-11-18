@@ -22,9 +22,13 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 // Note: whitelist ย้ายไปอยู่ใน DB table `bot_users` แล้ว — env ALLOWED_LINE_USERS ไม่ใช้แล้ว
 
-const ANTHROPIC_MODEL = "claude-haiku-4-5";
-const FIXED_COST_STANDARD = 20600;
-const FIXED_COST_RAIL = 20976; // +6% ค่ารถไฟ
+// เปลี่ยนโมเดลได้ที่บรรทัดเดียวนี้ — ตัว ANTHROPIC_MODERN ข้างล่างจะเปิด/ปิด
+// thinking + effort ให้เองตามรุ่น (รุ่นเก่าอย่าง sonnet-4-5 / haiku-4-5 ส่งไปจะ error)
+const ANTHROPIC_MODEL = "claude-sonnet-5";
+const ANTHROPIC_MODERN = /^(claude-(opus|sonnet|fable|mythos)-5|claude-opus-4-[678]|claude-sonnet-4-6)/.test(ANTHROPIC_MODEL);
+const ANTHROPIC_EFFORT = "low"; // งานนี้แค่เลือก tool ให้ถูก ไม่ต้องคิดลึก — low ถูกและเร็วสุด
+const FIXED_COST_STANDARD = 21364;
+const FIXED_COST_RAIL = 20976; // ค่ารถไฟ
 // Report HTML served from GitHub Pages (Supabase edge functions force text/plain for no-jwt funcs)
 const REPORT_BASE_URL = "https://oakrcniii.github.io/FREIGHT_CALCULATE/report.html";
 
@@ -223,6 +227,39 @@ function fmt(n: number): string {
   return Math.round(n).toLocaleString("en-US");
 }
 
+const THAI_MONTHS_FULL = [
+  "", "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
+  "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
+];
+
+// อ่านวันที่มีผลจากชื่อชุดราคา เช่น "วันเสาร์ที่ 4 กรกฎาคม 2569" → "2026-07-04"
+// (ต้องใช้สูตรเดียวกับแดชบอร์ด ไม่งั้น 2 ระบบเลือกคนละชุดราคา)
+function parseThaiDate(text: string): string | null {
+  const m = String(text || "").match(/(\d{1,2})\s+(\S+)\s+(\d{4})/);
+  if (!m) return null;
+  const monthIdx = THAI_MONTHS_FULL.indexOf(m[2].trim());
+  if (monthIdx < 1) return null;
+  const year = +m[3] > 2500 ? +m[3] - 543 : +m[3];
+  return `${year}-${String(monthIdx).padStart(2, "0")}-${String(+m[1]).padStart(2, "0")}`;
+}
+
+// ชุดราคาที่มีผล ณ วันนี้ = ชุดที่วันที่มีผลใหม่สุดแต่ยังไม่เกินวันนี้
+// เดิมใช้ตัวท้ายสุดของ created_at ซึ่งไม่ใช่ลำดับวันที่มีผลจริง
+function pickActivePriceSet(priceSets: any[]): any {
+  const d = new Date();
+  const today =
+    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const dated = priceSets
+    .map((p) => ({ ps: p, eff: parseThaiDate(p.name) }))
+    .filter((x) => x.eff)
+    .sort((a, b) => (a.eff! < b.eff! ? -1 : 1));
+  if (!dated.length) return priceSets[priceSets.length - 1];
+  const active = [...dated].reverse().find((x) => x.eff! <= today);
+  return (active || dated[dated.length - 1]).ps;
+}
+
+const normName = (s: string) => String(s || "").toLowerCase().replace(/\s+/g, "");
+
 function findFactoryPrice(priceSets: any[], factoryName: string, priceSetId?: string): {
   found: boolean;
   matched_name?: string;
@@ -230,32 +267,45 @@ function findFactoryPrice(priceSets: any[], factoryName: string, priceSetId?: st
   price_set_name?: string;
   price_set_id?: string;
   available_factories?: string[];
+  ambiguous?: string[];
 } {
   if (!priceSets.length) return { found: false };
   const ps = priceSetId
-    ? priceSets.find((p) => p.id === priceSetId) || priceSets[priceSets.length - 1]
-    : priceSets[priceSets.length - 1];
+    ? priceSets.find((p) => p.id === priceSetId) || pickActivePriceSet(priceSets)
+    : pickActivePriceSet(priceSets);
   const factoryKeys = Object.keys(ps.prices || {});
+  const q = normName(factoryName);
 
-  // 1. exact match
-  let matched = factoryKeys.find((k) => k === factoryName);
-  // 2. case-insensitive contains
-  if (!matched) matched = factoryKeys.find((k) => k.toLowerCase().includes(factoryName.toLowerCase()));
-  // 3. user query contains factory key
-  if (!matched) matched = factoryKeys.find((k) => factoryName.toLowerCase().includes(k.toLowerCase().slice(0, Math.min(k.length, 6))));
-
-  if (!matched) {
-    const available = factoryKeys.filter((k) => (ps.prices[k] || 0) > 0).slice(0, 20);
-    return { found: false, available_factories: available };
-  }
-
-  return {
+  const pack = (matched: string) => ({
     found: true,
     matched_name: matched,
     price: ps.prices[matched] || 0,
     price_set_name: ps.name,
     price_set_id: ps.id,
-  };
+  });
+
+  // 1. ตรงเป๊ะ (ตัดช่องว่างแล้วเทียบ — ชื่อโรงงานพิมพ์เว้นวรรคไม่เหมือนกันบ่อย)
+  const exact = factoryKeys.filter((k) => normName(k) === q);
+  if (exact.length === 1) return pack(exact[0]);
+
+  // 2. ชื่อโรงงานมีคำที่ user พิมพ์อยู่ข้างใน
+  const contains = factoryKeys.filter((k) => normName(k).includes(q));
+  if (contains.length === 1) return pack(contains[0]);
+
+  // 3. user พิมพ์หลายคำ เช่น "กัมพล สะบ้าย้อย" → ต้องเจอครบทุกคำในชื่อเดียว
+  const words = String(factoryName).trim().split(/\s+/).filter((w) => w.length > 1);
+  if (words.length > 1) {
+    const allWords = factoryKeys.filter((k) => words.every((w) => normName(k).includes(normName(w))));
+    if (allWords.length === 1) return pack(allWords[0]);
+    if (allWords.length > 1) return { found: false, ambiguous: allWords };
+  }
+
+  // เข้าได้หลายตัว → ให้ Claude ถามกลับ ห้ามเดา (เดาแล้วได้ราคาผิดเงียบๆ)
+  if (contains.length > 1) return { found: false, ambiguous: contains };
+  if (exact.length > 1) return { found: false, ambiguous: exact };
+
+  const available = factoryKeys.filter((k) => (ps.prices[k] || 0) > 0).slice(0, 40);
+  return { found: false, available_factories: available };
 }
 
 function calculateFreight(input: {
@@ -280,6 +330,12 @@ function calculateFreight(input: {
 
   const lookup = findFactoryPrice(priceSets, input.factory_name, input.price_set_id);
   if (!lookup.found) {
+    if (lookup.ambiguous) {
+      return {
+        error: `"${input.factory_name}" ตรงกับหลายโรงงาน ต้องถาม user ว่าหมายถึงตัวไหน ห้ามเดา`,
+        ambiguous: lookup.ambiguous,
+      };
+    }
     return {
       error: `ไม่พบโรงงาน "${input.factory_name}" ในระบบ`,
       available_factories: lookup.available_factories,
@@ -333,7 +389,7 @@ function calculateFreight(input: {
 
 function listFactories(priceSets: any[]) {
   if (!priceSets.length) return { error: "ยังไม่มีชุดราคาในระบบ" };
-  const latest = priceSets[priceSets.length - 1];
+  const latest = pickActivePriceSet(priceSets);
   const factories = Object.entries(latest.prices as Record<string, number>)
     .map(([name, price]) => ({ name, price }));
   return {
@@ -381,7 +437,7 @@ const TOOLS = [
         destination: { type: "string", description: "ปลายทาง default NANSHA" },
         container: { type: "string", description: "ตู้ที่ optional" },
         price_set_id: { type: "string", description: "ใช้ราคาจากชุดเก่า (ID) ถ้าไม่ระบุใช้ชุดล่าสุด" },
-        use_rail: { type: "boolean", description: "ใช้ค่าดำเนินการรถไฟ (20,976 = +6%) แทนค่ามาตรฐาน (20,600) — ตั้ง true เฉพาะเมื่อ user พูดคำว่า 'รถไฟ' หรือ 'ตู้รถไฟ'" },
+        use_rail: { type: "boolean", description: "ใช้ค่าดำเนินการรถไฟ (20,976) แทนค่ามาตรฐาน (21,364) — ตั้ง true เฉพาะเมื่อ user พูดคำว่า 'รถไฟ' หรือ 'ตู้รถไฟ'" },
       },
       required: ["factory_name"],
     },
@@ -410,7 +466,7 @@ function buildSystemPrompt(): string {
 ═══════════════════════════════════════════════════════
 - ค่าดำเนินการ: ${FIXED_COST_STANDARD.toLocaleString()} ฿ (มาตรฐาน) หรือ ${FIXED_COST_RAIL.toLocaleString()} ฿ (รถไฟ +6%)
   → ถ้า user พูดคำว่า "รถไฟ" หรือ "ตู้รถไฟ" → set use_rail=true
-  → default (ไม่ระบุ) → ใช้มาตรฐาน 20,600
+  → default (ไม่ระบุ) → ใช้มาตรฐาน 21,364
 - อัตราแลกเปลี่ยน default: USD/RM = 4.5, RM/THB = 8.3
 - ปลายทางหลัก: NANSHA (จีน) — มีปลายทางอื่น: JIUJIANG, CAT LAI, NINGBO, QINGDAO
 
@@ -424,12 +480,18 @@ function buildSystemPrompt(): string {
 2. ถ้า user ถามแค่ต้นทุน/ค่าขนส่ง (ไม่มีราคาขาย) → เรียก calculate_freight แบบ**ไม่ใส่** selling_price_thb
    - tool จะคืนค่าต้นทุนรวม โดย profit_or_loss = null
    - **ห้ามพูดถึงกำไร/ขาดทุน** ในคำตอบ — แค่บอกต้นทุน
-   - ตัวอย่างคำตอบ: "ต้นทุนทุ่งหลวงรวม 31,600 ฿ (ค่าขนส่ง 11,000 + ค่าดำเนินการ 20,600)"
+   - ตัวอย่างคำตอบ: "ต้นทุนทุ่งหลวงรวม 32,364 ฿ (ค่าขนส่ง 11,000 + ค่าดำเนินการ 21,364)"
 
 3. ใส่ลิงก์รายงาน HTML (report_url) ต่อท้ายทุกครั้งที่เรียก calculate_freight สำเร็จ
    - รูปแบบ: "📄 รายงาน: <url>"
 
 4. ถ้าหาโรงงานไม่เจอ → list โรงงานที่มีในระบบให้ user
+
+4b. ถ้า tool คืน ambiguous มา = ชื่อที่ user พิมพ์ตรงกับหลายโรงงาน
+   - **ห้ามเดาเองเด็ดขาด** และห้ามเลือกตัวแรกให้ เพราะราคาแต่ละสาขาไม่เท่ากัน
+   - ให้ถามกลับว่าหมายถึงตัวไหน พร้อมลิสต์ชื่อเต็มที่ tool ส่งมาให้เลือก
+   - เช่น user พิมพ์ "กัมพล" → ถาม "หมายถึงกัมพล พาราวู้ด(นาทวี) หรือ กัมพล พาราวู้ด(สะบ้าย้อย) ครับ"
+   - พอ user ตอบแล้วค่อยเรียก calculate_freight ใหม่ด้วยชื่อเต็ม
 
 5. ถ้า user ถามรายชื่อโรงงาน → เรียก list_factories
 6. ถ้า user ถามประวัติชุดราคา → เรียก list_price_sets
@@ -472,7 +534,12 @@ async function askClaude(userMessage: string, priceSets: any[]): Promise<ClaudeR
       },
       body: JSON.stringify({
         model: ANTHROPIC_MODEL,
-        max_tokens: 1024,
+        // max_tokens คุมทั้งส่วนที่คิดและส่วนที่ตอบรวมกัน — เผื่อไว้ไม่งั้นคำตอบขาดกลางคัน
+        max_tokens: 4096,
+        // 2 ตัวนี้ใส่ได้เฉพาะรุ่นใหม่ — รุ่นเก่าอย่าง Sonnet 4.5 จะตอบ 400 ถ้าส่งไป
+        ...(ANTHROPIC_MODERN
+          ? { thinking: { type: "adaptive" }, output_config: { effort: ANTHROPIC_EFFORT } }
+          : {}),
         system: systemPrompt,
         tools: TOOLS,
         messages,
@@ -554,7 +621,7 @@ function buildCalcFlexMessage(result: any): any | null {
     },
     {
       type: "box", layout: "horizontal", contents: [
-        { type: "text", text: result.fixed_cost === 20976 ? "ค่าดำเนินการ (รถไฟ)" : "ค่าดำเนินการ", size: "sm", color: "#6b7280", flex: 4 },
+        { type: "text", text: result.fixed_cost === FIXED_COST_RAIL ? "ค่าดำเนินการ (รถไฟ)" : "ค่าดำเนินการ", size: "sm", color: "#6b7280", flex: 4 },
         { type: "text", text: `${fmtNum(result.fixed_cost)} ฿`, size: "sm", align: "end", flex: 3 },
       ],
       margin: "sm",

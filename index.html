@@ -514,8 +514,8 @@ select.row-fi{cursor:pointer;appearance:none}
         <div class="fg">
           <div class="fl">ค่าดำเนินการ (คงที่)</div>
           <select class="fi" id="fixed_cost" onchange="onFixedCostChange()" style="cursor:pointer">
-            <option value="20600">20,600 (มาตรฐาน)</option>
-            <option value="20976">20,976 (รถไฟ +6%)</option>
+            <option value="21364">21,364 (มาตรฐาน)</option>
+            <option value="20976">20,976 (รถไฟ)</option>
           </select>
         </div>
         <div class="fg">
@@ -741,12 +741,15 @@ var LOGGED_USER = '';
 /* ======================================================
    DATA
 ====================================================== */
-var FIXED = 20600;
+/* ค่าดำเนินการคงที่ — แก้ตรงนี้ที่เดียว แล้วอัปเดตตัวเลือกใน dropdown ให้ตรงกัน */
+var FIXED_STD  = 21364;  /* มาตรฐาน */
+var FIXED_RAIL = 20976;  /* รถไฟ */
+var FIXED = FIXED_STD;
 
-/* toggle FIXED cost 20600 <=> 20976 (รถไฟ) */
+/* toggle FIXED cost มาตรฐาน <=> รถไฟ */
 function onFixedCostChange() {
   var sel = document.getElementById('fixed_cost');
-  FIXED = parseFloat(sel.value) || 20600;
+  FIXED = parseFloat(sel.value) || FIXED_STD;
   try { localStorage.setItem('fc_fixed_cost', String(FIXED)); } catch(e) {}
   calcAll();
 }
@@ -1331,7 +1334,7 @@ function doPrint() {
       '<div class="pp-item"><label>RM / THB</label><span>' + rmThb.toFixed(2) + '</span></div>' +
       '<div class="pp-item"><label>ค่าระวางเรือ (USD)</label><span>' + fmt(fUsd) + '</span></div>' +
       '<div class="pp-item"><label>ค่าระวางเรือ (THB)</label><span>' + fmt(fThb) + '</span></div>' +
-      '<div class="pp-item"><label>' + (FIXED === 20976 ? 'ค่าดำเนินการ (รถไฟ)' : 'ค่าดำเนินการ') + '</label><span>' + fmt(FIXED) + '</span></div>' +
+      '<div class="pp-item"><label>' + (FIXED === FIXED_RAIL ? 'ค่าดำเนินการ (รถไฟ)' : 'ค่าดำเนินการ') + '</label><span>' + fmt(FIXED) + '</span></div>' +
     '</div></div>' +
     '<table class="pp-sum-tbl">' +
       '<thead><tr>' +
@@ -1371,7 +1374,7 @@ function doPrint() {
       '</div></div>' +
       '<div class="pp-section"><div class="pp-sec-title">รายละเอียดต้นทุน</div>' +
         '<div class="pp-row"><span>ค่าระวางเรือ (THB)</span><span>' + fmt(fThb) + '</span></div>' +
-        '<div class="pp-row"><span>' + (FIXED === 20976 ? 'ค่าดำเนินการ (รถไฟ)' : 'ค่าดำเนินการ') + '</span><span>' + fmt(FIXED) + '</span></div>' +
+        '<div class="pp-row"><span>' + (FIXED === FIXED_RAIL ? 'ค่าดำเนินการ (รถไฟ)' : 'ค่าดำเนินการ') + '</span><span>' + fmt(FIXED) + '</span></div>' +
         '<div class="pp-row"><span>ค่าขนส่งรถบรรทุก</span><span>' + (tr ? fmt(tr) : '—') + '</span></div>' +
         '<div class="pp-total"><span>รวมต้นทุน</span><span>' + fmt(cost) + '</span></div>' +
       '</div>' +
@@ -1854,7 +1857,7 @@ function initApp() {
     var saved = localStorage.getItem('fc_fixed_cost');
     if (saved) {
       var sel = document.getElementById('fixed_cost');
-      if (sel && (saved === '20600' || saved === '20976')) {
+      if (sel && (saved === String(FIXED_STD) || saved === String(FIXED_RAIL))) {
         sel.value = saved;
         FIXED = parseFloat(saved);
       }

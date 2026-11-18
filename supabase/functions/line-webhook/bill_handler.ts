@@ -148,11 +148,24 @@ export async function tryHandleTruckSelection(
   text: string,
   reply: (msgs: any[]) => Promise<void>
 ): Promise<boolean> {
-  // หา pending ที่ user รอตอบ
+  // หา pending ที่ user รอตอบ — เอาเฉพาะที่ยังใหม่
+  // ถ้าไม่จำกัดเวลา บิลที่ค้างไว้ไม่ได้เลือกรถจะดูดข้อความทุกอันไปตอบว่า "ไม่รู้จักทะเบียน" ตลอดไป
+  // แล้วบอทจะคุยเรื่องอื่น (เช่น ถามค่าขนส่ง) ไม่ได้เลย
+  const PENDING_TTL_HOURS = 6;
+  const cutoff = new Date(Date.now() - PENDING_TTL_HOURS * 3600_000).toISOString();
+
+  // บิลค้างที่เกินเวลาแล้ว → ปิดทิ้ง ไม่ให้มาขวางข้อความถัดไป
+  await sb.schema("thira").from("line_pending_bills")
+    .update({ status: "cancelled", updated_at: new Date().toISOString() })
+    .eq("line_user_id", userId)
+    .in("status", ["awaiting_truck", "awaiting_edit"])
+    .lt("created_at", cutoff);
+
   const { data: pending } = await sb
     .schema("thira").from("line_pending_bills")
     .select("*").eq("line_user_id", userId)
     .in("status", ["awaiting_truck", "awaiting_edit"])
+    .gte("created_at", cutoff)
     .order("created_at", { ascending: false }).limit(1).maybeSingle();
   if (!pending) return false;
 
@@ -186,9 +199,14 @@ export async function tryHandleTruckSelection(
   // ── awaiting_truck: ต้องเลือกรถ ──
   const plate = TRUCK_PLATES.find(p => text.trim() === p);
   if (!plate) {
+    // ข้อความที่ "หน้าตาเหมือนทะเบียน" เท่านั้นที่ถือว่าตอบผิด เช่น 72-9999
+    // อย่างอื่น (เช่น "คำนวณราคา") ปล่อยผ่านไปให้บอทค่าขนส่งตอบ — บิลค้างยังอยู่ กดปุ่มรถทีหลังได้
+    // ไม่งั้นบิลค้างใบเดียวจะทำให้คุยเรื่องอื่นไม่ได้เลย
+    if (!/^\s*\d{2}\s*-\s*\d{4}\s*$/.test(text)) return false;
+
     await reply([{
       type: "text",
-      text: `❓ ไม่รู้จักทะเบียน "${text}" — กรุณาแตะปุ่ม`,
+      text: `❓ ไม่รู้จักทะเบียน "${text.trim()}" — แตะปุ่มด้านล่าง`,
       quickReply: {
         items: [
           ...truckQuickReplyItems(),
@@ -748,8 +766,13 @@ async function ocrBillImage(base64: string): Promise<OcrResult> {
 ตอบ JSON เท่านั้น ห้ามมีข้อความอื่น`;
 
   const res = await callClaudeWithRetry({
-    model: "claude-sonnet-4-5",
-    max_tokens: 800,
+    // Sonnet 5 — รับภาพความละเอียดสูง 2576px เท่า Opus 5 (จุดที่ช่วยเรื่องอ่านลายมือ)
+    // แต่ราคาไม่ถึงครึ่ง · คิดก่อนตอบเป็นค่าเริ่มต้นเหมือนกัน
+    // ถ้าอ่านยังไม่แม่นพอ เปลี่ยนกลับเป็น "claude-opus-5" ได้ทันที ที่เหลือไม่ต้องแก้
+    model: "claude-sonnet-5",
+    // max_tokens คุมทั้งส่วนที่คิดและ JSON ที่ตอบรวมกัน — 800 ไม่พอ คำตอบจะขาดกลางคัน
+    max_tokens: 8000,
+    output_config: { effort: "high" }, // ลดเป็น medium ได้ถ้าอยากให้ตอบเร็ว/ถูกลง
     messages: [{
       role: "user",
       content: [
@@ -764,7 +787,9 @@ async function ocrBillImage(base64: string): Promise<OcrResult> {
     throw new Error(`Claude API ${res.status}: ${err.slice(0, 200)}`);
   }
   const data = await res.json();
-  const textOut = data.content?.[0]?.text || "{}";
+  // ต้องหาบล็อกชนิด text เอา ห้ามใช้ content[0] เฉยๆ
+  // เพราะเมื่อโมเดลคิดก่อนตอบ บล็อกแรกจะเป็นส่วนที่คิด ไม่ใช่คำตอบ (จะได้ JSON ว่างทุกใบ)
+  const textOut = data.content?.find((b: any) => b.type === "text")?.text || "{}";
   // strip code fences if Claude wraps in ```json
   const cleaned = textOut.replace(/```json\s*/, "").replace(/```\s*$/, "").trim();
   let parsed: OcrResult;
