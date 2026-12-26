@@ -27,7 +27,7 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ANTHROPIC_MODEL = "claude-sonnet-5";
 const ANTHROPIC_MODERN = /^(claude-(opus|sonnet|fable|mythos)-5|claude-opus-4-[678]|claude-sonnet-4-6)/.test(ANTHROPIC_MODEL);
 const ANTHROPIC_EFFORT = "low"; // งานนี้แค่เลือก tool ให้ถูก ไม่ต้องคิดลึก — low ถูกและเร็วสุด
-const FIXED_COST_STANDARD = 21364;
+const FIXED_COST_STANDARD = 20100;
 const FIXED_COST_RAIL = 20976; // ค่ารถไฟ
 // Report HTML served from GitHub Pages (Supabase edge functions force text/plain for no-jwt funcs)
 const REPORT_BASE_URL = "https://oakrcniii.github.io/FREIGHT_CALCULATE/report.html";
@@ -437,7 +437,7 @@ const TOOLS = [
         destination: { type: "string", description: "ปลายทาง default NANSHA" },
         container: { type: "string", description: "ตู้ที่ optional" },
         price_set_id: { type: "string", description: "ใช้ราคาจากชุดเก่า (ID) ถ้าไม่ระบุใช้ชุดล่าสุด" },
-        use_rail: { type: "boolean", description: "ใช้ค่าดำเนินการรถไฟ (20,976) แทนค่ามาตรฐาน (21,364) — ตั้ง true เฉพาะเมื่อ user พูดคำว่า 'รถไฟ' หรือ 'ตู้รถไฟ'" },
+        use_rail: { type: "boolean", description: "ใช้ค่าดำเนินการรถไฟ (20,976) แทนค่ามาตรฐาน (20,100) — ตั้ง true เฉพาะเมื่อ user พูดคำว่า 'รถไฟ' หรือ 'ตู้รถไฟ'" },
       },
       required: ["factory_name"],
     },
@@ -466,7 +466,7 @@ function buildSystemPrompt(): string {
 ═══════════════════════════════════════════════════════
 - ค่าดำเนินการ: ${FIXED_COST_STANDARD.toLocaleString()} ฿ (มาตรฐาน) หรือ ${FIXED_COST_RAIL.toLocaleString()} ฿ (รถไฟ +6%)
   → ถ้า user พูดคำว่า "รถไฟ" หรือ "ตู้รถไฟ" → set use_rail=true
-  → default (ไม่ระบุ) → ใช้มาตรฐาน 21,364
+  → default (ไม่ระบุ) → ใช้มาตรฐาน 20,100
 - อัตราแลกเปลี่ยน default: USD/RM = 4.5, RM/THB = 8.3
 - ปลายทางหลัก: NANSHA (จีน) — มีปลายทางอื่น: JIUJIANG, CAT LAI, NINGBO, QINGDAO
 
@@ -480,7 +480,7 @@ function buildSystemPrompt(): string {
 2. ถ้า user ถามแค่ต้นทุน/ค่าขนส่ง (ไม่มีราคาขาย) → เรียก calculate_freight แบบ**ไม่ใส่** selling_price_thb
    - tool จะคืนค่าต้นทุนรวม โดย profit_or_loss = null
    - **ห้ามพูดถึงกำไร/ขาดทุน** ในคำตอบ — แค่บอกต้นทุน
-   - ตัวอย่างคำตอบ: "ต้นทุนทุ่งหลวงรวม 32,364 ฿ (ค่าขนส่ง 11,000 + ค่าดำเนินการ 21,364)"
+   - ตัวอย่างคำตอบ: "ต้นทุนทุ่งหลวงรวม 31,100 ฿ (ค่าขนส่ง 11,000 + ค่าดำเนินการ 20,100)"
 
 3. ใส่ลิงก์รายงาน HTML (report_url) ต่อท้ายทุกครั้งที่เรียก calculate_freight สำเร็จ
    - รูปแบบ: "📄 รายงาน: <url>"

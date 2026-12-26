@@ -2,7 +2,7 @@
 //  FREIGHT_CALC — HTML Report (matches web app's print page design)
 // ═══════════════════════════════════════════════════════════
 
-const FIXED_COST_THB = 21364;
+const FIXED_COST_THB = 20100;
 
 function fmt(n: number): string {
   return Math.round(n).toLocaleString("en-US");
